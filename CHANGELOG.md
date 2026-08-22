@@ -4,7 +4,7 @@ All notable changes to `ledvar-log` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/). This project uses pre-1.0 SemVer (`0.y.z`): the
 **minor** bumps for features or breaking changes, the **patch** for fixes.
 
-## [0.1.0] — 2026-08-21
+## [0.1.0] — 2026-08-22
 
 First release: the Ledvar structured-log contract, shared by every operational component.
 
