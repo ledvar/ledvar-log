@@ -32,6 +32,11 @@ configuration it used to accept (see *Changed*). Depend on it as `ledvar-log = "
   declares (read from `Cargo.toml`, not repeated in the workflow). The declared minimum was a promise
   nothing verified: the gate ran on `stable` only. Checked with Rust 1.96 before adding the job: it
   already held.
+- **A release page for every version, and a release that cannot be done out of order.** A `release`
+  workflow runs on a `v*` tag and drafts the GitHub release page from this file. It refuses unless
+  the tagged commit is on `main`, the tag is the version in `Cargo.toml`, the changelog section
+  exists and is dated, and the version is already on crates.io. The steps are written in
+  `RELEASING.md`.
 - CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
   than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
   is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
