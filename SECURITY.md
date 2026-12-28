@@ -21,7 +21,9 @@ pipelines. Treat as security issues:
 
 - **Log injection.** Any input to `message`/`event`/`replica`/a field that produces more than one line,
   breaks the one-JSON-object-per-line contract, or forges a second event. Newlines and control
-  characters must be escaped, never emitted raw.
+  characters must be escaped, never emitted raw — and so are the Unicode line breaks JSON does not
+  require escaping (U+0085, U+2028, U+2029; the list is `UNICODE_LINE_BREAKS`), so the line count is
+  the same for a reader that splits on `\n` and for one that splits on Unicode line boundaries.
 - **A secret written verbatim by the library itself.** The caller is responsible for what it passes,
   but a bug where the library *adds* a secret to a line — or where `scrub_dsn_password` fails to mask
   the DSN password it claims to — is a hole. (That helper is deliberately narrow: not masking something
