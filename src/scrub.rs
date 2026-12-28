@@ -35,17 +35,23 @@ pub fn scrub_dsn_password(s: &str) -> String {
 
 /// Mask the password in URL DSN(s) (`scheme://user:PASSWORD@host` → `…:***@host`). The URL half of
 /// [`scrub_dsn_password`].
+///
+/// It reads the URL the way Postgres and its drivers do (RFC 3986): the `user:password@host` part
+/// ends at the first `/`, `?` or `#` and at nothing else; the user ends at the first `:`; the password
+/// ends at the **last** `@`. So a password is masked whenever a driver would accept it as one —
+/// with a comma, a quote, a parenthesis, a space, a `:` or an `@` inside.
+///
+/// When this finds nothing to mask, one of two things is true: the URL carries no password, or it is
+/// malformed. A password containing a raw `/`, `?` or `#` is the malformed case — a URL requires them
+/// percent-encoded (`%2F`, `%3F`, `%23`), a driver refuses the raw form, and this function cannot
+/// tell where such a password ends either. Percent-encoded, it is masked like any other.
 fn scrub_url_password(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(rel) = rest.find("://") {
         let auth_start = rel + 3;
         out.push_str(&rest[..auth_start]); // up to and including "://"
-        // The authority runs until the path/query/fragment or any character that ends a URL inside
-        // prose (whitespace, quotes, brackets, comma, …).
-        let end = rest[auth_start..]
-            .find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace() || "\"'`,)>|\\".contains(c))
-            .map_or(rest.len(), |p| auth_start + p);
+        let end = authority_end(rest, auth_start);
         let authority = &rest[auth_start..end];
         // userinfo is everything before the last '@'; a ':' within it separates user from password.
         match authority.rfind('@') {
@@ -66,6 +72,26 @@ fn scrub_url_password(s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Where the authority that starts at `auth_start` ends: the first `/`, `?` or `#`, or the end of
+/// the string.
+///
+/// One guard, because the input is free text and may hold **several** URLs: if the `/` that ends the
+/// authority is the one in the *next* URL's `://`, the span has run into that URL's scheme. It is cut
+/// back to the whitespace before the scheme, so the next URL is still found and masked in its turn —
+/// without the guard its `://` would be consumed here and its password would go through unmasked.
+fn authority_end(rest: &str, auth_start: usize) -> usize {
+    let tail = &rest[auth_start..];
+    let Some(p) = tail.find(['/', '?', '#']) else {
+        return rest.len();
+    };
+    let end = auth_start + p;
+    let into_next_url = p > 0 && tail[..p].ends_with(':') && tail[p..].starts_with("//");
+    if into_next_url && let Some(ws) = tail[..p].rfind(char::is_whitespace) {
+        return auth_start + ws;
+    }
+    end
 }
 
 /// Mask libpq `password=`/`sslpassword=` values (the key=value DSN form — e.g.
@@ -146,6 +172,71 @@ mod tests {
         );
         // no URL → unchanged
         assert_eq!(scrub_dsn_password("permission denied"), "permission denied");
+    }
+
+    /// The rule is the driver's: a password is masked whenever Postgres would accept it as one. These
+    /// nine characters are accepted raw inside a password by a URL parser (measured with the `url`
+    /// crate, which `sqlx` uses); every one of them used to end the authority early and let the whole
+    /// password through.
+    #[test]
+    fn a_password_the_driver_accepts_is_masked_whatever_punctuation_it_holds() {
+        for c in [
+            ' ', '"', '\'', '`', ',', ')', '>', '|', '\\', ':', '@', '(', '<', ';', '!', '$', '&',
+        ] {
+            let dsn = format!("postgres://u:pa{c}ss@h:5432/db");
+            assert_eq!(
+                scrub_dsn_password(&dsn),
+                "postgres://u:***@h:5432/db",
+                "a password containing {c:?} must be masked"
+            );
+        }
+        // Inside prose, with text on both sides.
+        assert_eq!(
+            scrub_dsn_password("connect to postgres://app:Maria,2024@db:5432/x failed, retrying"),
+            "connect to postgres://app:***@db:5432/x failed, retrying"
+        );
+        // Wrapped in the punctuation that used to be mistaken for the end of the URL.
+        assert_eq!(
+            scrub_dsn_password("(dsn \"postgres://app:s3,cr3t@db\")"),
+            "(dsn \"postgres://app:***@db\")"
+        );
+    }
+
+    /// The limit, written down rather than discovered: a raw `/`, `?` or `#` ends the authority in a
+    /// URL, so a password holding one is a malformed URL — a driver refuses it ("invalid port
+    /// number"), and this function cannot tell where the password ends either. Percent-encoded, as a
+    /// URL requires, it is masked.
+    #[test]
+    fn a_raw_slash_question_or_hash_in_the_password_is_a_malformed_url_and_is_not_masked() {
+        for c in ['/', '?', '#'] {
+            let dsn = format!("postgres://u:pa{c}ss@h:5432/db");
+            assert_eq!(scrub_dsn_password(&dsn), dsn, "{c:?}: malformed, left as it is");
+        }
+        for encoded in ["%2F", "%3F", "%23"] {
+            assert_eq!(
+                scrub_dsn_password(&format!("postgres://u:pa{encoded}ss@h:5432/db")),
+                "postgres://u:***@h:5432/db"
+            );
+        }
+    }
+
+    /// Free text may hold several URLs. Reading the authority up to the next `/` must not swallow the
+    /// following URL's `://` — its password would then go through unmasked.
+    #[test]
+    fn every_url_in_a_line_is_masked_even_when_the_first_has_no_path() {
+        assert_eq!(
+            scrub_dsn_password("primary postgres://h1 replica mysql://m:n@h2/d"),
+            "primary postgres://h1 replica mysql://m:***@h2/d"
+        );
+        assert_eq!(
+            scrub_dsn_password("a=postgres://x:y@h1 b=mysql://m:n@h2 c=redis://r:s@h3"),
+            "a=postgres://x:***@h1 b=mysql://m:***@h2 c=redis://r:***@h3"
+        );
+        // Newline between them, as in a multi-line error.
+        assert_eq!(
+            scrub_dsn_password("postgres://a:b@h1\npostgres://c:d@h2"),
+            "postgres://a:***@h1\npostgres://c:***@h2"
+        );
     }
 
     #[test]
