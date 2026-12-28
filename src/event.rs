@@ -100,7 +100,7 @@ impl Event {
             #[serde(skip_serializing_if = "Map::is_empty")]
             fields: &'a Map<String, Value>,
         }
-        serde_json::to_string(&Record {
+        let line = serde_json::to_string(&Record {
             timestamp: rfc3339_utc_millis(ts_ms),
             level: self.level,
             component,
@@ -113,7 +113,8 @@ impl Event {
             error: &self.error,
             fields: &self.fields,
         })
-        .ok()
+        .ok()?;
+        Some(escape_unicode_line_breaks(line))
     }
 
     /// Emit the event as a JSON line to the configured sinks (subject to the verbosity threshold).
@@ -123,6 +124,45 @@ impl Event {
             write_line(&line);
         }
     }
+}
+
+/// The characters, besides the ones JSON already escapes, that a reader may take for the end of a
+/// line: NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR.
+///
+/// JSON requires escaping only what is below U+0020, so `serde_json` writes these three as they are
+/// — valid JSON, and one event that reads as several lines to anything that splits on Unicode line
+/// boundaries. Together with the control characters `serde_json` escapes (`\n`, `\r`, U+000B, U+000C,
+/// U+001C–U+001E), this is the whole set such a reader recognises. This array is the single place the
+/// set is written: the escape below and every test are derived from it. It is public so that a
+/// consumer checking the one-event-one-line guarantee does not have to keep a copy of the list — and
+/// a slice rather than a fixed-size array, so that adding a character later is an addition to the
+/// API and not a change of type.
+pub const UNICODE_LINE_BREAKS: &[char] = &['\u{0085}', '\u{2028}', '\u{2029}'];
+
+/// The JSON escape for a character of the Basic Multilingual Plane: `\uXXXX`.
+fn json_escape(c: char) -> String {
+    format!("\\u{:04x}", c as u32)
+}
+
+/// Write every [`UNICODE_LINE_BREAKS`] character in `line` as its JSON escape, so that one event is
+/// one line to every reader — not only to those that split on `\n`.
+///
+/// `line` is a serialized JSON object, where a character outside ASCII can only occur inside a string
+/// (a key or a value). Inside a string the escape and the raw character mean the same thing, so the
+/// result parses back to exactly the same event.
+fn escape_unicode_line_breaks(line: String) -> String {
+    if !line.contains(UNICODE_LINE_BREAKS) {
+        return line; // the overwhelmingly common case: nothing to do, no allocation
+    }
+    let mut out = String::with_capacity(line.len() + 16);
+    for c in line.chars() {
+        if UNICODE_LINE_BREAKS.contains(&c) {
+            out.push_str(&json_escape(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Start an `error`-level event.
@@ -266,5 +306,72 @@ mod tests {
         assert_eq!(v["component"], "comp\n\"x\"");
         assert_eq!(v["replica"], "rep\nl\"i\"ca");
         assert_eq!(v["message"], "msg\nsecond");
+    }
+
+    /// One event is one line to every reader. A reader that splits on Unicode line boundaries must
+    /// see exactly one line whatever the event carries — in the message, in a field value, in a field
+    /// KEY, in the optional strings — and a JSON reader must get the original characters back.
+    #[test]
+    fn unicode_line_breaks_are_escaped_everywhere_and_round_trip() {
+        for &c in UNICODE_LINE_BREAKS {
+            let text = format!("a{c}b");
+            let line = info("a.b", text.clone())
+                .origin(text.clone())
+                .target(text.clone())
+                .correlation_id(text.clone())
+                .error(text.clone())
+                .field(&text, text.clone())
+                .render_at("c", Some(&text), Level::Info.verbosity(), 0)
+                .unwrap();
+
+            assert!(
+                !line.contains(UNICODE_LINE_BREAKS),
+                "U+{:04X} left raw in the line",
+                c as u32
+            );
+            assert_eq!(
+                line.matches(&json_escape(c)).count(),
+                8,
+                "U+{:04X}: message, origin, target, correlation_id, error, replica, field key and \
+                 field value must each carry the escape",
+                c as u32
+            );
+
+            let v: serde_json::Value = serde_json::from_str(&line).expect("still valid JSON");
+            for key in [
+                "message",
+                "origin",
+                "target",
+                "correlation_id",
+                "error",
+                "replica",
+            ] {
+                assert_eq!(v[key], text, "{key} must read back with the original character");
+            }
+            assert_eq!(v["fields"][&text], text, "field key and value read back intact");
+        }
+    }
+
+    /// The escape is exactly JSON's `\uXXXX`, lowercase hex, four digits — derived from the
+    /// character, never typed out a second time.
+    #[test]
+    fn the_escape_is_the_json_form_of_the_character() {
+        let escapes: Vec<String> = UNICODE_LINE_BREAKS.iter().map(|c| json_escape(*c)).collect();
+        assert_eq!(escapes, ["\\u0085", "\\u2028", "\\u2029"]);
+        for (c, esc) in UNICODE_LINE_BREAKS.iter().zip(&escapes) {
+            let back: String = serde_json::from_str(&format!("\"{esc}\"")).unwrap();
+            assert_eq!(back, c.to_string());
+        }
+    }
+
+    /// A line without any of them comes back as the very same allocation's content, byte for byte —
+    /// the escape must not touch other non-ASCII text (accents, emoji, the RTL override).
+    #[test]
+    fn a_line_without_line_breaks_is_left_byte_for_byte() {
+        let line = info("a.b", "café 🔥 \u{202e}rtl naïve")
+            .render_at("c", None, Level::Info.verbosity(), 0)
+            .unwrap();
+        assert!(line.contains("café 🔥 \u{202e}rtl naïve"));
+        assert_eq!(escape_unicode_line_breaks(line.clone()), line);
     }
 }
