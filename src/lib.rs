@@ -58,6 +58,9 @@ mod scrub;
 mod time;
 mod validate;
 
+#[cfg(test)]
+mod catalogue_tests;
+
 pub use config::{FileLog, LogConfig};
 pub use error::ValidationError;
 pub use event::{Event, UNICODE_LINE_BREAKS, debug, error, info, trace, warn};

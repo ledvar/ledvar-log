@@ -6,18 +6,12 @@
 //! test anywhere could notice one being renamed, added, or left undocumented.
 //!
 //! `logger::CATALOGUE` is what the emit sites use, so it cannot drift from them. This holds the README
-//! to it.
+//! to it — and reads that same list rather than a copy of it, which is why it lives inside the crate
+//! and not under `tests/`: the list is not part of the public API.
 
 use std::fs;
 
-/// The catalogue, as the crate itself declares it. Kept in step with the emit sites by construction:
-/// they reference the same constants.
-const EVENTS: &[(&str, &str)] = &[
-    ("log.init_after_use", "warn"),
-    ("log.replica_unresolved", "warn"),
-    ("log.retention_invalid", "warn"),
-    ("log.file_unavailable", "warn"),
-];
+use crate::logger::CATALOGUE as EVENTS;
 
 /// Event names a markdown table documents, recognised by shape rather than by heading so the
 /// translated mirror works too: the second cell is the level, and nothing else in the document has one.

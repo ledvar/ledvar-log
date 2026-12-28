@@ -120,7 +120,7 @@ pub fn init(component: &str, config: LogConfig) {
 /// alerting exactly as much as a component's own events do — and nothing was documenting them. Each
 /// layer's catalogue test walks that layer's own `src/`, so a library-emitted event is outside all of
 /// them by construction. The array is what the emit sites use, so it cannot drift from them, and
-/// `the_documented_catalogue_matches_this_list` holds the README to it.
+/// the tests in `catalogue_tests.rs` hold the README to it.
 pub(crate) const CATALOGUE: &[(&str, &str)] = &[
     ("log.init_after_use", "warn"),
     ("log.replica_unresolved", "warn"),
