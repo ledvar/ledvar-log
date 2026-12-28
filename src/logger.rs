@@ -39,7 +39,7 @@ static FILE_SINK: OnceLock<Mutex<FileWriter>> = OnceLock::new();
 pub fn init(component: &str, config: LogConfig) {
     // Fast path: already initialized — don't repeat side effects (opening the file sink).
     if SETTINGS.get().is_some() {
-        warn("log.init_after_use", INIT_AFTER_USE_MSG).emit();
+        warn(EV_INIT_AFTER_USE, INIT_AFTER_USE_MSG).emit();
         return;
     }
 
@@ -58,7 +58,7 @@ pub fn init(component: &str, config: LogConfig) {
             Some(n) if n >= 2 => Some(n),
             Some(n) => {
                 warnings.push((
-                    "log.retention_invalid",
+                    EV_RETENTION_INVALID,
                     format!("retention_days = {n} must be >= 2; logging to a single file (no rotation)"),
                 ));
                 None
@@ -76,7 +76,7 @@ pub fn init(component: &str, config: LogConfig) {
                 file_active = true;
             }
             Err(e) => warnings.push((
-                "log.file_unavailable",
+                EV_FILE_UNAVAILABLE,
                 format!(
                     "cannot open log file {}: {e}; using stderr only",
                     file.path.display()
@@ -97,13 +97,13 @@ pub fn init(component: &str, config: LogConfig) {
         .is_err()
     {
         // Lost a race with a concurrent init() (the fast path above missed it); surface it.
-        warn("log.init_after_use", INIT_AFTER_USE_MSG).emit();
+        warn(EV_INIT_AFTER_USE, INIT_AFTER_USE_MSG).emit();
         return;
     }
 
     if replica_missing {
         warn(
-            "log.replica_unresolved",
+            EV_REPLICA_UNRESOLVED,
             "no `replica` in the config and the system hostname could not be read; log lines will \
              omit `replica` — call validate() before init() to fail fast instead",
         )
@@ -113,6 +113,26 @@ pub fn init(component: &str, config: LogConfig) {
         warn(event, msg).emit();
     }
 }
+
+/// Every event this crate can emit, and the level it emits at.
+///
+/// These reach the log of **every** component that links `ledvar-log`, so they belong to an operator's
+/// alerting exactly as much as a component's own events do — and nothing was documenting them. Each
+/// layer's catalogue test walks that layer's own `src/`, so a library-emitted event is outside all of
+/// them by construction. The array is what the emit sites use, so it cannot drift from them, and
+/// `the_documented_catalogue_matches_this_list` holds the README to it.
+pub(crate) const CATALOGUE: &[(&str, &str)] = &[
+    ("log.init_after_use", "warn"),
+    ("log.replica_unresolved", "warn"),
+    ("log.retention_invalid", "warn"),
+    ("log.file_unavailable", "warn"),
+];
+
+/// Index into [`CATALOGUE`] — used at the emit sites so a rename moves both together.
+pub(crate) const EV_INIT_AFTER_USE: &str = CATALOGUE[0].0;
+pub(crate) const EV_REPLICA_UNRESOLVED: &str = CATALOGUE[1].0;
+pub(crate) const EV_RETENTION_INVALID: &str = CATALOGUE[2].0;
+pub(crate) const EV_FILE_UNAVAILABLE: &str = CATALOGUE[3].0;
 
 const INIT_AFTER_USE_MSG: &str = "logging was already initialized (init called twice, or a line logged before init); this \
      configuration is ignored — call init() once, before any log line";
