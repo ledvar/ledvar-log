@@ -22,13 +22,6 @@ configuration it used to accept (see *Changed*). Depend on it as `ledvar-log = "
   no change on their side.
 
 ### Fixed
-- **The contract table said `error` is "present on `warn`/`error`" — it is not.** The field is
-  attached by an explicit call on the builder, not by the level. Measured on 596 `warn`/`error` lines
-  from real logs of the three layers: **27 carry the field, 569 do not** — and the ones that do not are
-  the ones that matter most (`ingest.certificate_expired`, `snapshot.oversize`,
-  `ingest.unauthenticated`, `ingest.quota`), which put the reason in `message` or in `fields`. Anyone
-  who read the table and wrote an alert filtering on the presence of `error` would miss 95% of the
-  failures. The row now says what the field is and warns against filtering on it.
 - **`scrub_dsn_password` let the whole password through when it held ordinary punctuation.** To find
   where a URL ends inside free text, the function ended the `user:password@host` part at any of twelve
   characters — among them the comma, quotes, parentheses and the space. A password containing one of
@@ -47,6 +40,13 @@ configuration it used to accept (see *Changed*). Depend on it as `ledvar-log = "
   log injection; this did. The three are now written as `\u0085`, `\u2028` and `\u2029` wherever
   they occur — message, optional strings, field values and field keys. A JSON reader gets the same
   characters back; only the bytes on the line change. The set is exported as `UNICODE_LINE_BREAKS`.
+- **The contract table said `error` is "present on `warn`/`error`" — it is not.** The field is
+  attached by an explicit call on the builder, not by the level. Measured on 596 `warn`/`error` lines
+  from real logs of the three layers: **27 carry the field, 569 do not** — and the ones that do not are
+  the ones that matter most (`ingest.certificate_expired`, `snapshot.oversize`,
+  `ingest.unauthenticated`, `ingest.quota`), which put the reason in `message` or in `fields`. Anyone
+  who read the table and wrote an alert filtering on the presence of `error` would miss 95% of the
+  failures. The row now says what the field is and warns against filtering on it.
 
 ### Added
 - **The four events this crate emits are now catalogued, and a test holds the README to them.** They
@@ -61,15 +61,15 @@ configuration it used to accept (see *Changed*). Depend on it as `ledvar-log = "
   declares (read from `Cargo.toml`, not repeated in the workflow). The declared minimum was a promise
   nothing verified: the gate ran on `stable` only. Checked with Rust 1.96 before adding the job: it
   already held.
+- CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
+  than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
+  is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
+  through a pull request, so nothing that builds only on one machine can land there.
 - **A release page for every version, and a release that cannot be done out of order.** A `release`
   workflow runs on a `v*` tag and drafts the GitHub release page from this file. It refuses unless
   the tagged commit is on `main`, the tag is the version in `Cargo.toml`, the changelog section
   exists, is dated and has every entry under a heading, and the version is already on crates.io. The steps are written in
   `RELEASING.md`.
-- CI — a `registry-only` job refuses a change in which any dependency comes from somewhere other
-  than crates.io: a sibling directory, a git URL or a `[patch]`. It asks Cargo where each dependency
-  is actually resolved from, so `Cargo.toml` and `Cargo.lock` are both covered. `main` is reached only
-  through a pull request, so nothing that builds only on one machine can land there.
 
 ## [0.1.0] — 2026-08-22
 
