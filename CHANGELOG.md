@@ -4,7 +4,7 @@ All notable changes to `ledvar-log` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/). This project uses pre-1.0 SemVer (`0.y.z`): the
 **minor** bumps for features or breaking changes, the **patch** for fixes.
 
-## [Unreleased]
+## [0.2.1] — 2026-12-29
 
 ### Fixed
 - **The `LICENSE` file is now the verbatim text of the Apache License 2.0. This is not a change of
