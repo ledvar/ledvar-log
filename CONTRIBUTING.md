@@ -48,8 +48,10 @@ pretend general redactor — the real defense is not passing raw db/network erro
 
 ## Pull requests
 
-Work on a branch, open a PR against `main`, keep the diff to one idea. `clippy`, `test`, and `audit`
-must be green. No CLA, no sign-off ritual.
+Work on a branch, open a PR against `main`, keep the diff to one idea. Every job of the gate must be
+green: `check` (fmt, clippy, tests), `msrv`, `registry-only` and `audit`. No CLA, no sign-off ritual.
+
+Cutting a version is a separate matter, and its steps are written in [`RELEASING.md`](RELEASING.md).
 
 ## License
 
