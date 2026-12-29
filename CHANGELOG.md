@@ -4,7 +4,7 @@ All notable changes to `ledvar-log` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/). This project uses pre-1.0 SemVer (`0.y.z`): the
 **minor** bumps for features or breaking changes, the **patch** for fixes.
 
-## [0.2.0] — unreleased
+## [0.2.0] — 2026-12-28
 <!-- Set the release date here on the day it is published. -->
 
 A **MINOR** release, which before 1.0 is where a breaking change goes: `validate` refuses a
