@@ -10,7 +10,10 @@ use crate::file::check_openable;
 /// - the HA `replica` (an explicit config value, else the system hostname; neither ⇒ error), so a
 ///   component never runs without an identity on its log lines;
 /// - the file sink, when configured: the `path` must be openable for appending (creates it), so a
-///   bad log path fails here instead of silently degrading to stderr at runtime.
+///   bad log path fails here instead of silently degrading to stderr at runtime;
+/// - `retention_days`, when set: it must be at least `2`, for the same reason — `init` turns `0` or
+///   `1` into a single un-rotated file with a warning, which leaves a log growing forever under a
+///   setting written to bound it.
 ///
 /// This is the single, extensible validation hook — future checks are added here without changing
 /// call sites. Unlike `init` (best-effort, never fatal at runtime), this returns an error the
@@ -19,6 +22,11 @@ use crate::file::check_openable;
 pub fn validate(config: &LogConfig) -> Result<(), ValidationError> {
     resolve_replica(config)?;
     if let Some(file) = &config.file {
+        if let Some(days) = file.retention_days
+            && days < 2
+        {
+            return Err(ValidationError::RetentionTooSmall { days });
+        }
         check_openable(&file.path).map_err(|source| ValidationError::FileUnwritable {
             path: file.path.clone(),
             source,
@@ -185,6 +193,51 @@ mod tests {
             validate(&cfg_with_file(loop_link)),
             Err(ValidationError::FileUnwritable { .. })
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `init` turns a `retention_days` below 2 into a single un-rotated file plus a warning. That is
+    /// the shape this check exists to stop: `--check` reported the configuration valid and exited 0
+    /// while the log it was told to bound grew forever, with the only notice a warn line in the first
+    /// second of a log nobody was watching. Measured before the fix on a real gateway `--check`.
+    #[test]
+    fn a_retention_that_cannot_rotate_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ledvar-log-ret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for days in [0u32, 1] {
+            let cfg = LogConfig {
+                file: Some(crate::config::FileLog {
+                    path: dir.join("app.jsonl"),
+                    retention_days: Some(days),
+                }),
+                replica: Some("r".into()),
+                ..Default::default()
+            };
+            match validate(&cfg) {
+                Err(ValidationError::RetentionTooSmall { days: got }) => assert_eq!(got, days),
+                other => panic!("retention_days = {days} must be refused, got {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two is the smallest value that can rotate, and omitting the key is the documented way to ask
+    /// for a single file — neither may be caught by the guard above.
+    #[test]
+    fn two_days_and_an_absent_setting_are_both_accepted() {
+        let dir = std::env::temp_dir().join(format!("ledvar-log-ret-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for retention_days in [Some(2u32), None] {
+            let cfg = LogConfig {
+                file: Some(crate::config::FileLog {
+                    path: dir.join("app.jsonl"),
+                    retention_days,
+                }),
+                replica: Some("r".into()),
+                ..Default::default()
+            };
+            assert!(validate(&cfg).is_ok(), "retention_days = {retention_days:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

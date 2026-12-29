@@ -24,7 +24,7 @@ fn hostile_input_cannot_break_the_line_contract() {
     init("ledvar-adversary", cfg);
 
     // Each of these is one emit(); after all of them the file MUST have exactly this many lines.
-    let attacks = 10;
+    let attacks = 11;
 
     // 1. newline + a forged JSON object inside the message — the classic log-injection.
     info(
@@ -66,8 +66,24 @@ fn hostile_input_cannot_break_the_line_contract() {
     // 10. everything empty: empty event key, empty message, empty field key.
     info("", "").field("", "").emit();
 
+    // 11. the line breaks JSON does NOT escape: NEL, LINE SEPARATOR, PARAGRAPH SEPARATOR. Valid raw
+    //     inside a JSON string, and a new line to any reader that splits on Unicode line boundaries.
+    //     The list is the crate's own, not a copy: a character added there is attacked here too.
+    let unicode_breaks = ledvar_log::UNICODE_LINE_BREAKS;
+    let smuggled: String = unicode_breaks.iter().flat_map(|c| ['x', *c]).collect();
+    info("adv.unicode_breaks", smuggled.clone())
+        .origin(smuggled.clone())
+        .field(&smuggled, smuggled.clone())
+        .emit();
+
     let body = std::fs::read_to_string(&path).unwrap();
     let lines: Vec<&str> = body.lines().collect();
+
+    // 11. none of them reached the file raw — so a reader splitting on them counts the same lines.
+    assert!(
+        !body.contains(unicode_breaks),
+        "a Unicode line break was written raw: one event would read as several lines"
+    );
 
     // The load-bearing anti-injection invariant: N emits → exactly N lines.
     assert_eq!(lines.len(), attacks, "a hostile input forged extra lines");
@@ -108,6 +124,12 @@ fn hostile_input_cannot_break_the_line_contract() {
     // 9. unicode round-trips intact and stayed on one line.
     let uni = by_event("adv.unicode");
     assert!(uni["message"].as_str().unwrap().contains("café naïve"));
+
+    // 11. and a JSON reader gets the original characters back, key included.
+    let breaks = by_event("adv.unicode_breaks");
+    assert_eq!(breaks["message"], smuggled.as_str());
+    assert_eq!(breaks["origin"], smuggled.as_str());
+    assert_eq!(breaks["fields"][&smuggled], smuggled.as_str());
 
     // 10. empty everything is still a valid object with an empty event.
     let empty = objs.iter().find(|o| o["event"] == "").unwrap();

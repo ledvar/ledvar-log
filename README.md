@@ -37,7 +37,7 @@ key. A golden test pins the exact top-level key set so a destructive change brea
 | `correlation_id` | — | per-flow id, generated at a flow's start and propagated across layers (end-to-end trace) |
 | `origin` | — | the observed host/account/cluster (the fact's `origin`) |
 | `target` | — | the resource the event concerns (a path, a rule, a URL) |
-| `error` | — | present on `warn`/`error` |
+| `error` | — | the underlying cause, when the event wraps one — attached explicitly, not by level. Most `warn`/`error` lines carry their reason in `message` or `fields` and have no `error` at all: do not filter on its presence to find failures |
 | `fields` | — | layer-specific structured context — a collector's `provider`, a gateway's `peer` |
 
 Anything specific to one layer goes in `fields`; only a concept every layer shares earns a top-level
@@ -90,7 +90,9 @@ responsibility, not the library's — the same stance as OpenTelemetry Collector
 
 - `file.path` set → write to a file (parent dirs created if missing).
 - `retention_days = N` (**N ≥ 2**) → one file per day (`<stem>-YYYY-MM-DD.<ext>`) + delete dated files
-  older than N days. `0`/`1` are ignored with a warning (never delete the current day).
+  older than N days. `0`/`1` are **refused by `validate`**: rotation never deletes the current day, so
+  it needs at least two to mean anything, and a value that cannot rotate would otherwise leave the log
+  growing forever under a setting written to bound it.
 - `retention_days` absent → a single file, appended forever (no rotation).
 
 Each record (body + newline) is written with a **single `write_all`** under `O_APPEND`, so on Linux
@@ -98,6 +100,23 @@ each line is atomic while it stays under `PIPE_BUF` (4 KiB) — normal JSON log 
 is a per-process `Mutex`; it does not coordinate across processes. In HA, prefer **stderr** (the
 default, collected by your aggregator) or **one file per replica** — it removes any doubt for oversized
 lines and gives clean per-replica attribution.
+
+## Events this crate emits
+
+`ledvar-log` emits four events of its own. They land in the log of **every** component that links it,
+so an operator's alerting sees them alongside that component's events — and each of them says the
+logging setup is not doing what the operator asked:
+
+| Event | Level | When |
+|---|---|---|
+| `log.init_after_use` | warn | `init` was called twice, or a line was logged before it. **The configuration was ignored** — the defaults are frozen for the process |
+| `log.replica_unresolved` | warn | no `replica` and no readable hostname; every line will omit the HA identity |
+| `log.retention_invalid` | warn | `retention_days` below 2; **the file will never rotate**. `validate` refuses this, so it only appears when a component calls `init` without validating first |
+| `log.file_unavailable` | warn | the configured file could not be opened; **stderr is carrying the log instead**, and whatever reads that file is receiving nothing |
+
+Each component's own catalogue lists only its own events, because each catalogue test walks that
+component's source tree — these four are outside all of them by construction, which is why they are
+listed here.
 
 ## Where logs go
 
@@ -117,7 +136,11 @@ redact for you.
   a **controlled message** (`.error("could not reach the database")`) plus safe context in `.field(...)`.
 - **Focused safety net (here):** `scrub_dsn_password` masks the password in a Postgres DSN — both the
   URL form (`scheme://user:PASSWORD@host` → `…:***@host`) and the libpq key=value form
-  (`password=…`/`sslpassword=…` → `password=***`). It is **NOT a general secret redactor**: it catches
+  (`password=…`/`sslpassword=…` → `password=***`). The URL form is read by Postgres's own rule
+  (RFC 3986): the password runs to the last `@` before the first `/`, `?` or `#`, so one holding a
+  comma, a quote, a space, a `:` or an `@` is masked. When nothing is masked, either the URL has no
+  password or it is malformed — a raw `/`, `?` or `#` inside a password must be percent-encoded, and a
+  driver refuses it otherwise. It is **NOT a general secret redactor**: it catches
   only that one pattern and nothing else — no API tokens, no other databases, no encoded secrets. Use
   it only as a last resort on a string you must log that might embed a DSN, never as the thing standing
   between a secret and the log.

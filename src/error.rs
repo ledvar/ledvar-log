@@ -20,6 +20,15 @@ pub enum ValidationError {
         /// The underlying I/O error.
         source: std::io::Error,
     },
+    /// `retention_days` was set to a value that cannot rotate. Rotation keeps one file per day and
+    /// never deletes the current one, so it needs at least two days to mean anything; `0` and `1`
+    /// have no documented meaning. `init` degrades them to a single un-rotated file with a warning,
+    /// which is precisely the silent degradation this check exists to prevent — a file that grows
+    /// forever under a setting the operator wrote to bound it.
+    RetentionTooSmall {
+        /// The configured value.
+        days: u32,
+    },
 }
 
 impl std::fmt::Display for ValidationError {
@@ -35,6 +44,12 @@ impl std::fmt::Display for ValidationError {
                 "cannot open the configured log file {}: {source}",
                 path.display()
             ),
+            ValidationError::RetentionTooSmall { days } => write!(
+                f,
+                "retention_days = {days} cannot rotate: rotation keeps one file per day and never \
+                 deletes the current one, so it needs at least 2. Use 2 or more, or omit \
+                 retention_days for a single file with no rotation"
+            ),
         }
     }
 }
@@ -44,6 +59,7 @@ impl std::error::Error for ValidationError {
         match self {
             ValidationError::ReplicaUnresolved(e) => Some(e),
             ValidationError::FileUnwritable { source, .. } => Some(source),
+            ValidationError::RetentionTooSmall { .. } => None,
         }
     }
 }
